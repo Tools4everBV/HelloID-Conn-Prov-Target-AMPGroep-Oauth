@@ -1,0 +1,33 @@
+[
+    {
+        "key": "BaseUrl",
+        "type": "input",
+        "defaultValue": "",
+        "templateOptions": {
+            "label": "BaseUrl",
+            "description": "The URL to the AMPGroep OAuth API, without a trailing slash. For example: https://oauth.<customer>-backoffice.nl",
+            "required": true
+        }
+    },
+    {
+        "key": "ClientId",
+        "type": "input",
+        "defaultValue": "",
+        "templateOptions": {
+            "label": "ClientId",
+            "description": "The client ID of the OAuth2 client credentials application",
+            "required": true
+        }
+    },
+    {
+        "key": "ClientSecret",
+        "type": "input",
+        "defaultValue": "",
+        "templateOptions": {
+            "type": "password",
+            "label": "ClientSecret",
+            "description": "The client secret of the OAuth2 client credentials application",
+            "required": true
+        }
+    }
+]

@@ -1,0 +1,107 @@
+{
+  "Version": "v1",
+  "MappingFields": [
+    {
+      "Name": "employeeId",
+      "Description": "Correlation field and account reference. Only mapped for Create, the employeeId is never updated.",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create"
+          ],
+          "MappingMode": "Field",
+          "Value": "\"Person.ExternalId\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": false
+        }
+      ]
+    },
+    {
+      "Name": "firstName",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Field",
+          "Value": "\"Person.Name.NickName\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": false
+        }
+      ]
+    },
+    {
+      "Name": "middleName",
+      "Description": "Prefix of the lastName, based on the naming convention",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"// Mapping logic to generate the middleName (prefix) according to the naming convention.\\n// The prefix belongs to the name that is used first in the lastName.\\n// B   van den Boele                 -> middleName: van den\\n// BP  van den Boele - de Vries      -> middleName: van den\\n// P   de Vries                      -> middleName: de\\n// PB  de Vries - van den Boele      -> middleName: de\\nfunction generateMiddleName() {\\n    let middleName = Person.Name.FamilyNamePrefix;\\n    let middleNamePartner = Person.Name.FamilyNamePartnerPrefix;\\n    let convention = Person.Name.Convention;\\n\\n    let result = '';\\n    switch (convention) {\\n        case \\\"P\\\":\\n        case \\\"PB\\\":\\n            if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { result = middleNamePartner; }\\n            break;\\n        case \\\"B\\\":\\n        case \\\"BP\\\":\\n        default:\\n            if (typeof middleName !== 'undefined' && middleName) { result = middleName; }\\n            break;\\n    }\\n\\n    return result.trim();\\n}\\n\\ngenerateMiddleName();\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": false
+        }
+      ]
+    },
+    {
+      "Name": "lastName",
+      "Description": "Lastname based on the naming convention, without prefix",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"// Mapping logic to generate the lastName according to the naming convention.\\n// Based on the Surname/Lastname helper (https://github.com/Tools4everBV/HelloID-Lib-Prov-HelperFunctions/tree/main/Javascript/Target/Surname_Lastname/Scripts).\\n// The prefix of the first name part is mapped to the separate field middleName.\\n// B   Boele\\n// BP  Boele - de Vries\\n// P   Vries\\n// PB  Vries - van den Boele\\nfunction generateLastName() {\\n    let middleName = Person.Name.FamilyNamePrefix;\\n    let lastName = Person.Name.FamilyName;\\n    let middleNamePartner = Person.Name.FamilyNamePartnerPrefix;\\n    let lastNamePartner = Person.Name.FamilyNamePartner;\\n    let convention = Person.Name.Convention;\\n\\n    let result = '';\\n    switch (convention) {\\n        case \\\"BP\\\":\\n            result = result + lastName;\\n\\n            result = result + ' - ';\\n            if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { result = result + middleNamePartner + ' ' }\\n            result = result + lastNamePartner;\\n            break;\\n        case \\\"PB\\\":\\n            result = result + lastNamePartner;\\n\\n            result = result + ' - ';\\n            if (typeof middleName !== 'undefined' && middleName) { result = result + middleName + ' ' }\\n            result = result + lastName;\\n            break;\\n        case \\\"P\\\":\\n            result = result + lastNamePartner;\\n            break;\\n        case \\\"B\\\":\\n        default:\\n            result = result + lastName;\\n            break;\\n    }\\n\\n    return result.trim();\\n}\\n\\ngenerateLastName();\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": false
+        }
+      ]
+    },
+    {
+      "Name": "email",
+      "Description": "Email address, also used as login name. Required by AMPGroep.",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Complex",
+          "Value": "\"function getEmail() {\\n    let mail = '';\\n    if (typeof Person.Accounts.MicrosoftActiveDirectory.mail !== 'undefined' && Person.Accounts.MicrosoftActiveDirectory.mail) {\\n        mail = Person.Accounts.MicrosoftActiveDirectory.mail;\\n    }\\n    return mail;\\n}\\n\\ngetEmail()\"",
+          "UsedInNotifications": true,
+          "StoreInAccountData": false
+        }
+      ]
+    },
+    {
+      "Name": "phoneNumber",
+      "Description": "Optional",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Update"
+          ],
+          "MappingMode": "Field",
+          "Value": "\"Person.Contact.Business.Phone.Mobile\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": false
+        }
+      ]
+    }
+  ],
+  "UniqueFieldNames": []
+}
