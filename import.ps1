@@ -71,6 +71,50 @@ function Resolve-AMPGroepError {
         Write-Output $httpErrorObj
     }
 }
+# Slows requests down before the rate limit is reached, so that the follow-up actions also stay within the maximum action time and do not receive HTTP 429
+function Wait-AMPGroepRateLimit {
+    [CmdletBinding()]
+    param (
+        [object]
+        $ResponseHeaders,
+
+        [string]
+        $Endpoint,
+
+        [string]
+        $RateLimitBudget,
+
+        [int]
+        $RateLimitThresholdPercent,
+
+        [int]
+        $MaxActionSeconds
+    )
+    if ([string]::IsNullOrEmpty($ResponseHeaders['X-RateLimit-Limit'])) {
+        return
+    }
+    $limit = [int]$ResponseHeaders['X-RateLimit-Limit']
+    $script:rateLimitState.Limits[$Endpoint] = $limit
+    $budgetLimit = $script:rateLimitState.Limits[$RateLimitBudget]
+
+    # Step 1: calculate how many requests are left in the budget that must stay available
+    # The token endpoint and the API share one counter, so (limit - remaining) is the number of used requests for both
+    $budgetRemaining = $budgetLimit - ($limit - [int]$ResponseHeaders['X-RateLimit-Remaining'])
+    if ((-not $budgetLimit) -or ($budgetRemaining -gt ($budgetLimit * $RateLimitThresholdPercent / 100))) {
+        return
+    }
+
+    # Step 2: calculate the wait. The limit applies per 60 seconds: the fewer requests left, the longer the wait
+    $waitSeconds = [Math]::Ceiling(60 / [Math]::Max($budgetRemaining, 1))
+    if ($MaxActionSeconds -gt 0) {
+        $waitSeconds = [Math]::Min($waitSeconds, [Math]::Floor($MaxActionSeconds - $script:rateLimitState.Stopwatch.Elapsed.TotalSeconds))
+    }
+    if ($waitSeconds -gt 0) {
+        Write-Information "Rate limit budget [$RateLimitBudget] almost used: [$budgetRemaining] of [$budgetLimit] requests left. Waiting $waitSeconds seconds"
+        Start-Sleep -Seconds $waitSeconds
+    }
+}
+
 function Invoke-AMPGroepRestMethod {
     [CmdletBinding()]
     param (
@@ -93,18 +137,34 @@ function Invoke-AMPGroepRestMethod {
         $MaxRetries = 5,
 
         [int]
-        $DefaultWaitSeconds = 10
+        $DefaultWaitSeconds = 10,
+
+        [ValidateSet('Token', 'Api')]
+        [string]
+        $RateLimitBudget = 'Api',
+
+        [int]
+        $RateLimitThresholdPercent = 10,
+
+        # 0 means no maximum
+        [int]
+        $MaxActionSeconds = 0
     )
-    $splatRestMethodParams = @{}
+    $splatWebRequestParams = @{}
     foreach ($parameterName in @('Uri', 'Method', 'Headers', 'ContentType', 'Body')) {
         if ($PSBoundParameters.ContainsKey($parameterName)) {
-            $splatRestMethodParams[$parameterName] = $PSBoundParameters[$parameterName]
+            $splatWebRequestParams[$parameterName] = $PSBoundParameters[$parameterName]
         }
     }
+    $endpoint = 'Api'
+    if ($Uri -like '*/oauth/token') {
+        $endpoint = 'Token'
+    }
+    $response = $null
     $retryCount = 0
-    while ($true) {
+    while ($null -eq $response) {
         try {
-            return Invoke-RestMethod @splatRestMethodParams
+            $response = Invoke-WebRequest @splatWebRequestParams -UseBasicParsing
         }
         catch {
             $errorRecord = $_
@@ -119,7 +179,6 @@ function Invoke-AMPGroepRestMethod {
                 Write-Warning "Rate limit reached (HTTP 429) for [$Method $Uri]. x-ratelimit-reset: [$($rateLimitHeaders['x-ratelimit-reset'])], retry-after: [$($rateLimitHeaders['retry-after'])], x-ratelimit-remaining: [$($rateLimitHeaders['x-ratelimit-remaining'])], x-ratelimit-limit: [$($rateLimitHeaders['x-ratelimit-limit'])]"
             }
             if ((-not $isRateLimited) -or ($retryCount -ge $MaxRetries)) {
-                # Rethrow so the error points to the calling line in the script
                 $PSCmdlet.ThrowTerminatingError($errorRecord)
             }
             # Wait the number of seconds from the retry-after header before the next call
@@ -128,15 +187,34 @@ function Invoke-AMPGroepRestMethod {
             if ([int]::TryParse($rateLimitHeaders['retry-after'], [ref]$retryAfterSeconds)) {
                 $waitSeconds = $retryAfterSeconds
             }
+            if (($MaxActionSeconds -gt 0) -and (($script:rateLimitState.Stopwatch.Elapsed.TotalSeconds + $waitSeconds) -gt $MaxActionSeconds)) {
+                Write-Warning "Rate limit reached (HTTP 429). Waiting $waitSeconds seconds would exceed the maximum action time of $MaxActionSeconds seconds, no retry"
+                $PSCmdlet.ThrowTerminatingError($errorRecord)
+            }
             $retryCount++
             Write-Information "Rate limit reached (HTTP 429). Waiting $waitSeconds seconds before retry $retryCount of $MaxRetries"
             Start-Sleep -Seconds $waitSeconds
         }
     }
+
+    # Wait before the budget runs out, so the next request (or the token request of the next action) does not receive HTTP 429
+    Wait-AMPGroepRateLimit -ResponseHeaders $response.Headers -Endpoint $endpoint -RateLimitBudget $RateLimitBudget -RateLimitThresholdPercent $RateLimitThresholdPercent -MaxActionSeconds $MaxActionSeconds
+
+    $content = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
+    if ([string]::IsNullOrWhiteSpace($content)) {
+        return $null
+    }
+    return ($content | ConvertFrom-Json)
 }
 #endregion
 
 try {
+    # Rate limit state of this action, used by Invoke-AMPGroepRestMethod
+    $script:rateLimitState = [PSCustomObject]@{
+        Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+        Limits    = @{}
+    }
+
     Write-Information 'Starting AMPGroep account entitlement import'
 
     $splatTokenParams = @{

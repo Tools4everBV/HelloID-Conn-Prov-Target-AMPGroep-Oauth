@@ -115,13 +115,19 @@ The account reference is populated with the property `employeeId` from _AMPGroep
 - The update action compares only the fields of the field mapping (as text, case-sensitive) and only sends a `PATCH` when at least one of them differs.
 
 ### Rate limiting
-- The API reports its rate limit in the response headers `x-ratelimit-limit`, `x-ratelimit-remaining`, `x-ratelimit-reset` (Unix timestamp in seconds) and, on HTTP 429, `retry-after` (seconds to wait). During testing the limit was 60 requests per minute.
-- All actions retry every request on HTTP 429, including the token request. Before the next call the connector waits the number of seconds in the `retry-after` header. When that header is empty, a fixed wait time of 10 seconds is used.
-  - Account and permission actions (create, update, enable, disable, delete, grant, revoke and retrieve permissions) retry a request once. When the request still receives HTTP 429, the action fails, the error is reported in the audit log and HelloID retries the action later.
+- The token endpoint (`/oauth/token`) and the REST API have their own rate limit: 60 and 500 requests per minute. The two limits share one counter: every request, to either endpoint, counts for both. Every action starts with a token request, so in practice the limit of 60 requests per minute applies to all actions together.
+- Every response reports the rate limit in the headers `X-RateLimit-Limit` and `X-RateLimit-Remaining`. An HTTP 429 response also contains `retry-after` (seconds to wait) and `x-ratelimit-reset` (Unix timestamp in seconds).
+- **Waiting before the limit is reached.** This is more than the usual handling of HTTP 429, on purpose. With a limit of 60 requests per minute shared by all actions, 15 to 20 HelloID actions use up the budget. Waiting for the limit to reset then takes up to a minute, longer than the 30 seconds HelloID allows per action, so all following actions would fail. Slowing the actions down in advance (about 10 to 15 seconds in total) lets the following actions stay within 30 seconds. After every successful request, the connector calculates how many requests are left before the limit is reached. When 10% of the limit or less is left, it waits before the next request. The fewer requests are left, the longer the wait: 60 seconds divided by the number of requests left. Both limits apply per 60 seconds.
+  - Account and permission actions (create, update, enable, disable, delete, grant, revoke and retrieve permissions) keep the token limit (60) available, so that the next action can still retrieve a token. Their waits are capped so that the action stays within 25 seconds (HelloID allows 30 seconds per action).
+  - The account and permission entitlement imports only need a token once, and keep the API limit (500) available. Their waits are not capped.
+- **Retrying on HTTP 429.** All actions retry every request on HTTP 429, including the token request. Before the next call the connector waits the number of seconds in the `retry-after` header. When that header is empty, a fixed wait time of 10 seconds is used.
+  - Account and permission actions retry a request once, and only when the wait keeps the action within 25 seconds. Otherwise, or when the request still receives HTTP 429, the action fails, the error is reported in the audit log and HelloID retries the action later.
   - The account and permission entitlement imports retry a request at most 5 times. When a request still receives HTTP 429 after the fifth retry, the import fails.
+- The connector uses `Invoke-WebRequest` instead of `Invoke-RestMethod`, because Windows PowerShell 5.1 (on-premises agent) only returns the response headers of a successful request with `Invoke-WebRequest`.
 
 ### Logging
 - Every HTTP 429 response is logged as a warning with the request and the rate limit headers: `Rate limit reached (HTTP 429) for [<method> <uri>]. x-ratelimit-reset: [<x>], retry-after: [<x>], x-ratelimit-remaining: [<x>], x-ratelimit-limit: [<x>]`. An empty value means the header was not in the response.
+- Every wait before the rate limit is reached is logged as information: `Rate limit budget [<Token|Api>] almost used: [<x>] of [<x>] requests left. Waiting <x> seconds`.
 
 ## Development resources
 
